@@ -10,8 +10,10 @@ if [[ ! -f "$config_file" ]]; then
   exit 1
 fi
 
-if grep -q 'COLE_SUA_CHAVE_BREEZ_AQUI' "$config_file"; then
-  echo "Erro: substitua o placeholder de BREEZ_API_KEY em config.json."
+if grep -Eq \
+  '"BREEZ_API_KEY"[[:space:]]*:[[:space:]]*(""|"COLE_SUA_CHAVE_BREEZ_AQUI")' \
+  "$config_file"; then
+  echo "Erro: configure uma BREEZ_API_KEY válida em config.json."
   exit 1
 fi
 
