@@ -14,8 +14,7 @@ void main() {
   // is laid out.
   const surfaceSize = Size(420, 1400);
 
-  testWidgets(
-      'starts with zero and updates the display when digits are pressed',
+  testWidgets('starts empty and updates the display when digits are pressed',
       (tester) async {
     tester.view.physicalSize = surfaceSize;
     tester.view.devicePixelRatio = 1.0;
@@ -23,8 +22,7 @@ void main() {
     await tester.pumpWidget(const MyApp());
     await tester.pump();
 
-    expect(
-        tester.widget<Text>(find.byKey(const ValueKey('display'))).data, '0');
+    expect(tester.widget<Text>(find.byKey(const ValueKey('display'))).data, '');
 
     await tester.tap(find.text('7'));
     await tester.tap(find.text('8'));
@@ -69,8 +67,7 @@ void main() {
     await tester.tap(find.text('AC'));
     await tester.pump();
 
-    expect(
-        tester.widget<Text>(find.byKey(const ValueKey('display'))).data, '0');
+    expect(tester.widget<Text>(find.byKey(const ValueKey('display'))).data, '');
   });
 
   testWidgets('first digit replaces the initial zero', (tester) async {
@@ -139,6 +136,51 @@ void main() {
       tester.widget<Text>(find.byKey(const ValueKey('display'))).data,
       '4',
     );
+  });
+
+  testWidgets('percentage follows standard addition behavior', (tester) async {
+    tester.view.physicalSize = surfaceSize;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    FlutterSecureStorage.setMockInitialValues({});
+    await tester.pumpWidget(const MyApp());
+    await tester.pump();
+
+    await tester.tap(find.text('2'));
+    await tester.tap(find.text('0').last);
+    await tester.tap(find.text('0').last);
+    await tester.tap(find.text('+'));
+    await tester.tap(find.text('1'));
+    await tester.tap(find.text('0').last);
+    await tester.tap(find.text('%'));
+    await tester.tap(find.text('='));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('display'))).data,
+      '220',
+    );
+  });
+
+  testWidgets('history shows completed calculations but not plain sequences',
+      (tester) async {
+    tester.view.physicalSize = surfaceSize;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    FlutterSecureStorage.setMockInitialValues({});
+    await tester.pumpWidget(const MyApp());
+    await tester.pump();
+
+    await tester.tap(find.text('7'));
+    await tester.tap(find.text('+'));
+    await tester.tap(find.text('3'));
+    await tester.tap(find.text('='));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('history_button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('7 + 3'), findsOneWidget);
+    expect(find.text('= 10'), findsOneWidget);
   });
 
   testWidgets('does not lock immediately after a brief app switch',

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../routes.dart';
 import '../services/biometric_service.dart';
+import '../services/calculator_history_service.dart';
 import '../services/inheritance_service.dart';
 import '../services/pin_service.dart';
 import '../widgets/calculator_button.dart';
@@ -37,8 +38,9 @@ class CalculatorScreen extends StatefulWidget {
 class _CalculatorScreenState extends State<CalculatorScreen> {
   final PinService _pinService = PinService();
   final BiometricService _biometricService = BiometricService();
+  final CalculatorHistoryService _historyService = CalculatorHistoryService();
 
-  String _display = '0';
+  String _display = '';
   String _currentValue = '0';
   double? _storedValue;
   String? _pendingOperator;
@@ -47,11 +49,23 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
   bool _waitingForSecondOperand = false;
   bool _justCalculated = false;
   String _expression = '';
+  List<CalculatorHistoryEntry> _history = const [];
 
   // Raw digits typed since the last reset, used only for secret-sequence
   // detection. Set to null once the entry can no longer be a plain PIN
   // (an operator, a decimal point, or a sign/percent was used).
   String? _rawInput = '';
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadHistory());
+  }
+
+  Future<void> _loadHistory() async {
+    final history = await _historyService.load();
+    if (mounted) setState(() => _history = history);
+  }
 
   void _appendDigit(String digit) {
     setState(() {
@@ -118,7 +132,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
 
   void _clear() {
     setState(() {
-      _display = '0';
+      _display = '';
       _currentValue = '0';
       _storedValue = null;
       _pendingOperator = null;
@@ -162,7 +176,11 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
     setState(() {
       _rawInput = null;
       final value = double.parse(_currentValue);
-      _currentValue = _formatNumber(value / 100);
+      final percentage = _pendingOperator == '+' || _pendingOperator == '-'
+          ? (_storedValue ?? 0) * value / 100
+          : value / 100;
+      _currentValue = _formatNumber(percentage);
+      _waitingForSecondOperand = false;
       _display = _buildDisplay();
     });
   }
@@ -313,6 +331,9 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
             _lastOperand!,
             _lastOperator!,
           );
+          final expression =
+              '${_formatNumber(double.parse(_currentValue))} $_lastOperator ${_formatNumber(_lastOperand!)}';
+          _saveHistory(expression, _formatNumber(repeated));
           _setCalculationResult(repeated);
         }
         return;
@@ -323,8 +344,99 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
       _lastOperand = currentValue;
       final result =
           _applyOperation(_storedValue!, currentValue, _pendingOperator!);
+      final completedExpression =
+          '${_formatNumber(_storedValue!)} $_pendingOperator ${_formatNumber(currentValue)}';
+      _saveHistory(completedExpression, _formatNumber(result));
       _setCalculationResult(result);
     });
+  }
+
+  void _saveHistory(String expression, String result) {
+    if (!double.parse(result).isFinite) return;
+    unawaited(_historyService
+        .add(expression: expression, result: result)
+        .then((history) {
+      if (mounted) setState(() => _history = history);
+    }));
+  }
+
+  Future<void> _showHistory() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF151515),
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.sizeOf(sheetContext).height * 0.55,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 8, 8),
+                child: Row(
+                  children: [
+                    const Text(
+                      'Histórico',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (_history.isNotEmpty)
+                      TextButton(
+                        onPressed: () async {
+                          await _historyService.clear();
+                          if (!mounted) return;
+                          setState(() => _history = const []);
+                          if (sheetContext.mounted) {
+                            Navigator.of(sheetContext).pop();
+                          }
+                        },
+                        child: const Text('Limpar'),
+                      ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: _history.isEmpty
+                    ? const Center(
+                        child: Text(
+                          'Nenhum cálculo ainda',
+                          style: TextStyle(color: Colors.white54),
+                        ),
+                      )
+                    : ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+                        itemCount: _history.length,
+                        separatorBuilder: (_, __) =>
+                            const Divider(color: Colors.white12),
+                        itemBuilder: (_, index) {
+                          final entry = _history[index];
+                          return ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(
+                              entry.expression,
+                              textAlign: TextAlign.end,
+                              style: const TextStyle(color: Colors.white60),
+                            ),
+                            subtitle: Text(
+                              '= ${entry.result}',
+                              textAlign: TextAlign.end,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 24,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void _setCalculationResult(double result) {
@@ -391,21 +503,37 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
             children: [
               Expanded(
                 flex: 2,
-                child: Align(
-                  alignment: Alignment.bottomRight,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      _display,
-                      key: const ValueKey('display'),
-                      textAlign: TextAlign.end,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 60,
-                        fontWeight: FontWeight.w300,
+                child: Stack(
+                  children: [
+                    Align(
+                      alignment: Alignment.topLeft,
+                      child: IconButton(
+                        key: const ValueKey('history_button'),
+                        tooltip: 'Histórico',
+                        onPressed: _showHistory,
+                        icon: const Icon(
+                          Icons.history,
+                          color: Colors.white54,
+                        ),
                       ),
                     ),
-                  ),
+                    Align(
+                      alignment: Alignment.bottomRight,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          _display,
+                          key: const ValueKey('display'),
+                          textAlign: TextAlign.end,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 60,
+                            fontWeight: FontWeight.w300,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 20),
