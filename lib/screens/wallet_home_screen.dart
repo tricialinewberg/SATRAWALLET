@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:breez_sdk_spark_flutter/breez_sdk_spark.dart';
 import 'package:flutter/material.dart';
 
-import '../config/app_config.dart';
 import '../route_observer.dart';
 import '../routes.dart';
 import '../services/breez_service.dart';
@@ -49,8 +48,7 @@ class WalletHomeScreen extends StatefulWidget {
   State<WalletHomeScreen> createState() => _WalletHomeScreenState();
 }
 
-class _WalletHomeScreenState extends State<WalletHomeScreen>
-    with RouteAware, SingleTickerProviderStateMixin {
+class _WalletHomeScreenState extends State<WalletHomeScreen> with RouteAware {
   // Privacy-first: never flash a loading placeholder or the real balance
   // when the wallet opens. The user explicitly reveals it with the eye
   // button, and returning to this screen starts hidden again.
@@ -58,33 +56,10 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
   _FiatCurrency _selectedFiatCurrency = _fiatCurrencies.first;
   late Future<void> _connectFuture;
 
-  // Drives the "payment received" banner (see [_buildPaymentBanner]) shown
-  // whenever a new *completed* incoming payment is seen — not on every
-  // balanceStream/paymentsStream emission, which also fires on plain
-  // re-syncs and on outgoing payments (e.g. the escape sweep).
-  late final AnimationController _paymentBannerController;
-  late final Animation<double> _paymentBannerOpacity;
-  late final Animation<double> _paymentBannerScale;
-  late final Animation<Offset> _paymentBannerSlide;
-  String? _paymentBannerText;
   StreamSubscription<List<Payment>>? _paymentsSubscription;
   StreamSubscription<Map<String, double>>? _fiatRatesSubscription;
   Timer? _paymentsLoadingTimer;
   bool _paymentsLoadTimedOut = false;
-  final Set<String> _seenCompletedReceiveIds = {};
-  bool _paymentsBaselineSet = false;
-
-  // Entrance (fade/scale/slide in) -> hold (fully visible) -> exit (fade
-  // out); expressed as millisecond weights so the total controller
-  // duration and each phase's proportional share both stay in one place.
-  static const _paymentBannerEntranceMs = 350;
-  static const _paymentBannerHoldMs = 2200;
-  static const _paymentBannerExitMs = 450;
-  static const _paymentBannerDuration = Duration(
-    milliseconds:
-        _paymentBannerEntranceMs + _paymentBannerHoldMs + _paymentBannerExitMs,
-  );
-
   @override
   void initState() {
     super.initState();
@@ -97,55 +72,12 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
       if (mounted) _startNfcListening();
     });
 
-    _paymentBannerController = AnimationController(
-      vsync: this,
-      duration: _paymentBannerDuration,
-    );
-    _paymentBannerOpacity = TweenSequence<double>([
-      TweenSequenceItem(
-        tween: Tween(begin: 0.0, end: 1.0)
-            .chain(CurveTween(curve: Curves.easeOut)),
-        weight: _paymentBannerEntranceMs.toDouble(),
-      ),
-      TweenSequenceItem(
-        tween: ConstantTween(1.0),
-        weight: _paymentBannerHoldMs.toDouble(),
-      ),
-      TweenSequenceItem(
-        tween:
-            Tween(begin: 1.0, end: 0.0).chain(CurveTween(curve: Curves.easeIn)),
-        weight: _paymentBannerExitMs.toDouble(),
-      ),
-    ]).animate(_paymentBannerController);
-    _paymentBannerScale = TweenSequence<double>([
-      TweenSequenceItem(
-        tween: Tween(begin: 0.88, end: 1.0)
-            .chain(CurveTween(curve: Curves.easeOut)),
-        weight: _paymentBannerEntranceMs.toDouble(),
-      ),
-      TweenSequenceItem(
-        tween: ConstantTween(1.0),
-        weight: (_paymentBannerHoldMs + _paymentBannerExitMs).toDouble(),
-      ),
-    ]).animate(_paymentBannerController);
-    _paymentBannerSlide = TweenSequence<Offset>([
-      TweenSequenceItem(
-        tween: Tween(begin: const Offset(0, -0.3), end: Offset.zero)
-            .chain(CurveTween(curve: Curves.easeOut)),
-        weight: _paymentBannerEntranceMs.toDouble(),
-      ),
-      TweenSequenceItem(
-        tween: ConstantTween(Offset.zero),
-        weight: (_paymentBannerHoldMs + _paymentBannerExitMs).toDouble(),
-      ),
-    ]).animate(_paymentBannerController);
     _paymentsSubscription =
         BreezService.instance.paymentsStream.listen((payments) {
       _paymentsLoadingTimer?.cancel();
       if (_paymentsLoadTimedOut && mounted) {
         setState(() => _paymentsLoadTimedOut = false);
       }
-      _onPaymentsUpdate(payments);
     });
     if (BreezService.instance.cachedPayments == null) {
       _startPaymentsLoadingTimer();
@@ -182,39 +114,6 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
     });
   }
 
-  /// Detects newly-completed incoming payments by diffing against what's
-  /// already been seen, so the celebration only plays once per payment (and
-  /// never for the historical list a reconnect re-emits). The first
-  /// snapshot just seeds the baseline instead of celebrating every payment
-  /// already in the wallet's history.
-  void _onPaymentsUpdate(List<Payment> payments) {
-    final completedReceives = payments.where(
-      (p) =>
-          p.paymentType == PaymentType.receive &&
-          p.status == PaymentStatus.completed,
-    );
-
-    if (!_paymentsBaselineSet) {
-      _seenCompletedReceiveIds.addAll(completedReceives.map((p) => p.id));
-      _paymentsBaselineSet = true;
-      return;
-    }
-
-    for (final payment in completedReceives) {
-      if (_seenCompletedReceiveIds.add(payment.id)) {
-        _onIncomingPayment(payment);
-      }
-    }
-  }
-
-  void _onIncomingPayment(Payment payment) {
-    if (!mounted) return;
-    final amountText = _formatThousands(payment.amount.toInt());
-    setState(() => _paymentBannerText =
-        _balanceHidden ? 'Pagamento recebido' : '+$amountText sats recebidos');
-    _paymentBannerController.forward(from: 0);
-  }
-
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -231,7 +130,6 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
     _paymentsSubscription?.cancel();
     _fiatRatesSubscription?.cancel();
     _paymentsLoadingTimer?.cancel();
-    _paymentBannerController.dispose();
     super.dispose();
   }
 
@@ -642,7 +540,6 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                 child: Column(
                   children: [
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         IconButton(
                           tooltip: _balanceHidden
@@ -655,6 +552,20 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                               color: SatraColors.medium),
                           onPressed: () =>
                               setState(() => _balanceHidden = !_balanceHidden),
+                        ),
+                        const Spacer(),
+                        IconButton(
+                          key: const ValueKey('lock_wallet_button'),
+                          tooltip: 'Voltar para a calculadora',
+                          icon: const Icon(
+                            Icons.calculate_outlined,
+                            color: SatraColors.medium,
+                          ),
+                          onPressed: () =>
+                              Navigator.of(context).pushNamedAndRemoveUntil(
+                            SatraRoutes.calculator,
+                            (route) => false,
+                          ),
                         ),
                         IconButton(
                           tooltip: 'Menu',
@@ -684,36 +595,27 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                           );
                         }
                         if (connectSnapshot.hasError) {
-                          final missingConfiguration =
-                              !AppConfig.isBreezConfigured;
                           return Padding(
                             padding: const EdgeInsets.symmetric(vertical: 14),
                             child: Column(
                               children: [
-                                Text(
-                                  missingConfiguration
-                                      ? 'Carteira sem configuração Breez'
-                                      : 'Não foi possível conectar à carteira',
-                                  style: const TextStyle(
+                                const Text(
+                                  'Não foi possível conectar à carteira',
+                                  style: TextStyle(
                                       color: Colors.red,
                                       fontWeight: FontWeight.w600),
                                 ),
                                 const SizedBox(height: 6),
-                                if (missingConfiguration)
-                                  const Text(
-                                    'Inicie o app com ./tool/run_android.sh '
-                                    '(ou a configuração de "Run" do VS Code) '
-                                    'para carregar a chave Breez.',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                        color: SatraColors.medium,
-                                        fontSize: 12),
-                                  )
-                                else
-                                  TextButton(
-                                    onPressed: _retryConnection,
-                                    child: const Text('Tentar novamente'),
-                                  ),
+                                const Text(
+                                  'Verifique sua conexão e tente novamente.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                      color: SatraColors.medium, fontSize: 12),
+                                ),
+                                TextButton(
+                                  onPressed: _retryConnection,
+                                  child: const Text('Tentar novamente'),
+                                ),
                               ],
                             ),
                           );
@@ -1021,72 +923,7 @@ class _WalletHomeScreenState extends State<WalletHomeScreen>
                 ),
               ),
             ),
-            _buildPaymentBanner(),
           ],
-        ),
-      ),
-    );
-  }
-
-  /// Centered, near-top banner shown on top of the rest of the screen
-  /// while [_paymentBannerController] is active — fades/scales/slides in,
-  /// holds fully visible, then fades out (see the phase durations above).
-  /// Purely decorative, so it never intercepts touches.
-  Widget _buildPaymentBanner() {
-    return Positioned(
-      top: 72,
-      left: 24,
-      right: 24,
-      child: IgnorePointer(
-        child: Center(
-          child: FadeTransition(
-            opacity: _paymentBannerOpacity,
-            child: SlideTransition(
-              position: _paymentBannerSlide,
-              child: ScaleTransition(
-                scale: _paymentBannerScale,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                  decoration: BoxDecoration(
-                    color: SatraColors.navy,
-                    borderRadius: BorderRadius.circular(20),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.2),
-                        blurRadius: 20,
-                        offset: const Offset(0, 8),
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 36,
-                        height: 36,
-                        decoration: const BoxDecoration(
-                            color: SatraColors.success, shape: BoxShape.circle),
-                        alignment: Alignment.center,
-                        child: const Icon(Icons.arrow_downward,
-                            color: Colors.white, size: 20),
-                      ),
-                      const SizedBox(width: 12),
-                      Flexible(
-                        child: Text(
-                          _paymentBannerText ?? '',
-                          style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 17,
-                              fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
         ),
       ),
     );
@@ -1195,9 +1032,9 @@ class _EscapeSliderState extends State<_EscapeSlider>
                   ? null
                   : (details) {
                       setState(() {
-                        _dragFraction = ((_dragFraction * maxDrag) +
-                                details.delta.dx) /
-                            maxDrag;
+                        _dragFraction =
+                            ((_dragFraction * maxDrag) + details.delta.dx) /
+                                maxDrag;
                         _dragFraction = _dragFraction.clamp(0.0, 1.0);
                       });
                     },
@@ -1220,33 +1057,33 @@ class _EscapeSliderState extends State<_EscapeSlider>
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(_trackHeight / 2),
                   child: Stack(
-                  alignment: Alignment.centerLeft,
-                  children: [
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Container(
-                          width: fillWidth,
-                          height: _trackHeight,
-                          color: SatraColors.navy),
-                    ),
-                    Center(
-                      child: Text(
-                        'deslize para o modo de escape',
-                        style: TextStyle(
-                          color: Color.lerp(
-                              SatraColors.navy, Colors.white, fraction),
-                          fontWeight: FontWeight.w600,
+                    alignment: Alignment.centerLeft,
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Container(
+                            width: fillWidth,
+                            height: _trackHeight,
+                            color: SatraColors.navy),
+                      ),
+                      Center(
+                        child: Text(
+                          'deslize para o modo de escape',
+                          style: TextStyle(
+                            color: Color.lerp(
+                                SatraColors.navy, Colors.white, fraction),
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: Semantics(
-                        label: 'Deslize para ativar o modo de escape',
-                        hint: 'Arraste da esquerda para a direita até o fim',
-                        slider: true,
-                        value: '${(_dragFraction * 100).round()}%',
-                        child: Transform.translate(
+                      Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Semantics(
+                          label: 'Deslize para ativar o modo de escape',
+                          hint: 'Arraste da esquerda para a direita até o fim',
+                          slider: true,
+                          value: '${(_dragFraction * 100).round()}%',
+                          child: Transform.translate(
                             offset: Offset(fraction * maxDrag, 0),
                             child: Transform.scale(
                               scale: handleScale,
@@ -1263,10 +1100,10 @@ class _EscapeSliderState extends State<_EscapeSlider>
                                 ),
                               ),
                             ),
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
                   ),
                 ),
               ),

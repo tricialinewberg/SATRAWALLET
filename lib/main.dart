@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import 'route_observer.dart';
@@ -30,6 +29,7 @@ import 'services/inheritance_background_service.dart';
 import 'services/inheritance_service.dart';
 import 'services/pin_service.dart';
 import 'theme/colors.dart';
+import 'widgets/payment_received_banner.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -166,6 +166,9 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       initialRoute: SatraRoutes.calculator,
       navigatorObservers: [satraRouteObserver],
       onGenerateRoute: _buildRoute,
+      builder: (context, child) => PaymentReceivedBanner(
+        child: child ?? const SizedBox.shrink(),
+      ),
     );
   }
 }
@@ -198,5 +201,12 @@ Route<dynamic>? _buildRoute(RouteSettings settings) {
     _ => null,
   };
   if (builder == null) return null;
-  return CupertinoPageRoute<void>(builder: builder, settings: settings);
+  return PageRouteBuilder<void>(
+    settings: settings,
+    pageBuilder: (context, animation, secondaryAnimation) => builder(context),
+    transitionDuration: Duration.zero,
+    reverseTransitionDuration: Duration.zero,
+    transitionsBuilder: (context, animation, secondaryAnimation, child) =>
+        child,
+  );
 }
