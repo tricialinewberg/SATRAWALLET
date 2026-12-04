@@ -1,0 +1,34 @@
+name: Design System Catalog
+on:
+  pull_request:
+    paths:
+      - 'widgetbook/**'
+      - 'lib/widgets/**'
+      - 'lib/theme/**'
+      - '.github/workflows/design-system-catalog.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: widgetbook
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: dart tool/sync_source.dart
+      - run: flutter pub get
+      - run: flutter analyze lib test tool
+      - run: flutter test
+      - run: flutter create --platforms=web --project-name=satra_widgetbook --no-pub .
+      - run: flutter pub get
+      - run: flutter build web -t lib/main.dart
+      - uses: actions/upload-artifact@v4
+        with:
+          name: satra-widgetbook-web
+          path: widgetbook/build/web
